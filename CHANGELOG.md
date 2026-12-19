@@ -146,6 +146,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `cd` in an alias or function now changes your shell's directory, the same
+  as a real shell alias or function. Previously `uc alias add codes "cd ~/x"`
+  followed by `uc codes` did nothing, because aliases and functions run in a
+  `bash -c` child process. `uc completion bash|zsh|fish` now also defines a
+  `uc` shell function that runs the binary and then `cd`s your shell to the
+  directory the alias or function finished in. The exit status is passed
+  through unchanged. This needs the shell integration loaded
+  (`eval "$(uc completion bash|zsh)"`, or `uc completion fish | source` in
+  `config.fish`); without it, aliases and functions still run in a subshell.
+  Scripts never move your shell, even when they run `uc <alias>` themselves,
+  and neither does an editor or git hook that `uc` launches.
+  A `trap ... EXIT` in your own alias or function replaces the one that
+  records the directory. Completion callbacks now call
+  `command uc __complete`, so Tab doesn't go through the wrapper.
 - Pressing space in the picker inserted two spaces, so a filter containing
   a space never matched.
 - `.DS_Store` and other dotfiles in the scripts directory were listed as

@@ -9,6 +9,7 @@ import (
 
 	"github.com/eftakhairul/uc/internal/commands"
 	"github.com/eftakhairul/uc/internal/config"
+	"github.com/eftakhairul/uc/internal/executor"
 	"github.com/eftakhairul/uc/internal/help"
 	"github.com/eftakhairul/uc/internal/registry"
 	"github.com/eftakhairul/uc/internal/reserved"
@@ -21,6 +22,7 @@ func main() {
 // run is main without the exit, so tests can drive the whole CLI. On unix a
 // successful script run never returns: the executor replaces the process.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	executor.ClaimCDFile()
 	cfg, err := config.Load()
 	if err != nil {
 		fmt.Fprintf(stderr, "uc: %v\n", err)

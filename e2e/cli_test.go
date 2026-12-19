@@ -278,3 +278,33 @@ func withEnv(base []string, extra ...string) []string {
 	out = append(out, extra...)
 	return out
 }
+
+// `cd` in an alias/function moves the interactive shell once the shell
+// integration is loaded; a script's cd never does (shell-integration fix).
+func TestShellIntegrationCD(t *testing.T) {
+	env := sandbox(t)
+	root := sandboxRoot(t)
+	target := root + "/target"
+	_, code := execIn(t, nil, "mkdir", "-p", target, root+"/start")
+	require.Zero(t, code)
+
+	out, code := runUC(t, env, "alias", "add", "codes", "cd "+target)
+	require.Zerof(t, code, "alias add: %s", out)
+	out, code = runUC(t, env, "function", "add", "goto", `cd "$1"; exit 3`)
+	require.Zerof(t, code, "function add: %s", out)
+	writeFile(t, root+"/cdscript.sh", "#!/bin/sh\ncd "+target+"\n")
+	out, code = runUC(t, env, "add", root+"/cdscript.sh", "cdscript")
+	require.Zerof(t, code, "add: %s", out)
+
+	script := `eval "$(uc completion bash)"
+cd "$1"; uc codes; echo "alias=$PWD"
+cd "$1"; uc goto "$2"; echo "rc=$?"; echo "func=$PWD"
+cd "$1"; uc cdscript; echo "script=$PWD"
+`
+	out, code = execIn(t, append(env, "TMPDIR="+root), "bash", "--norc", "-c", script, "bash", root+"/start", target)
+	require.Zerof(t, code, "bash session: %s", out)
+	assert.Contains(t, out, "alias="+target+"\n")
+	assert.Contains(t, out, "rc=3\n")
+	assert.Contains(t, out, "func="+target+"\n")
+	assert.Contains(t, out, "script="+root+"/start\n")
+}

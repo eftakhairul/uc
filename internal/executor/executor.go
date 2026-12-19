@@ -12,6 +12,7 @@ package executor
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -50,6 +51,43 @@ func lookupInterpreter(ext string) (bin, name string, err error) {
 // interpreter, so the script must be executed directly via its shebang.
 var errNoInterpreter = errors.New("no interpreter registered for extension")
 
+// CDFileEnv names the env var the shell integration (the uc() wrapper
+// emitted by `uc completion bash|zsh|fish`) sets to a fresh temp file
+// before running uc. An alias or function writes its final working
+// directory there on exit, and the wrapper cd's the interactive shell to
+// it — so `cd` in an alias/function moves the caller, as a real shell
+// alias/function would. Scripts never do: like a real script, they run in
+// a child process whose cwd is its own.
+const CDFileEnv = "UC_CD_FILE"
+
+// cdPrelude is prepended (not appended) to alias/function bash text when
+// CDFileEnv is set, so trailing comments, operators and heredocs in the
+// user's text can't swallow it, and the EXIT trap still fires on `exit N`
+// and keeps the user's exit status. The path is read from the environment
+// at run time, never spliced into the script, and CDFileEnv is unset
+// before the user's text runs so a nested `uc <alias>` can't overwrite the
+// capture. A user `trap ... EXIT` replaces this one (no cd capture then).
+// `>|` so an exported SHELLOPTS with noclobber can't block overwriting
+// the file the wrapper already created.
+const cdPrelude = `__uc_cd_file=$UC_CD_FILE; unset UC_CD_FILE; trap 'printf "%s" "$PWD" >| "$__uc_cd_file"' EXIT`
+
+// cdFile is CDFileEnv's value as uc was started with, set by ClaimCDFile.
+var cdFile string
+
+// ClaimCDFile moves CDFileEnv out of the environment into cdFile. main
+// calls it first thing, so nothing uc spawns and waits for (the editor in
+// `uc alias edit`, git in `uc sync`) or execs other than an alias/function
+// plan (scripts, `uc edit`'s $EDITOR) inherits it — an inner
+// `uc <alias>` there would otherwise move the caller's shell. Only an
+// alias/function plan's Exec puts it back, for its bash prelude to read.
+func ClaimCDFile() {
+	cdFile = os.Getenv(CDFileEnv)
+	_ = os.Unsetenv(CDFileEnv)
+}
+
+// execFn is exec1, swappable in tests (exec1 replaces the test process).
+var execFn = exec1
+
 // Plan is a ready-to-exec invocation.
 type Plan struct {
 	Bin  string   // resolved binary
@@ -57,6 +95,9 @@ type Plan struct {
 	// Path is the script file for a script plan ("" for alias/function),
 	// used to explain exec failures in terms of the file the user owns.
 	Path string
+	// keepCDFile is set on alias/function plans, whose bash prelude
+	// consumes CDFileEnv; Exec restores it (see ClaimCDFile) only for them.
+	keepCDFile bool
 }
 
 // Prepare resolves how to run the script at path: via its interpreter for
@@ -112,13 +153,20 @@ func prepareBash(text, script, name string, args []string) (*Plan, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot run '%s': bash not found on PATH", name)
 	}
-	return &Plan{Bin: bin, Argv: append([]string{"bash", "-c", script, "uc:" + name}, args...)}, nil
+	if cdFile != "" {
+		script = cdPrelude + "\n" + script
+	}
+	return &Plan{Bin: bin, Argv: append([]string{"bash", "-c", script, "uc:" + name}, args...), keepCDFile: true}, nil
 }
 
 // Exec replaces the current process with the plan. It does not return on
 // success.
 func (p *Plan) Exec() error {
-	err := exec1(p.Bin, p.Argv)
+	if p.keepCDFile && cdFile != "" {
+		// exec1 passes os.Environ() on both unix and windows.
+		_ = os.Setenv(CDFileEnv, cdFile)
+	}
+	err := execFn(p.Bin, p.Argv)
 	if err == nil || p.Path == "" {
 		return err
 	}
@@ -164,5 +212,5 @@ func ExecReplace(argv []string) error {
 	if err != nil {
 		return fmt.Errorf("%s not found on PATH", argv[0])
 	}
-	return exec1(bin, argv)
+	return execFn(bin, argv)
 }

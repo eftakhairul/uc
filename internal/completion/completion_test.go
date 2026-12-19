@@ -43,8 +43,9 @@ func TestScript_Fish(t *testing.T) {
 	}
 }
 
-// Adding fish must not perturb the bash/zsh scripts: they call the flag-less
-// __complete and their output is part of uc's existing contract.
+// The bash/zsh scripts are an exact-output contract (users eval them at
+// shell startup). They call the flag-less __complete; adding fish must not
+// perturb them.
 func TestScript_BashZshUnchangedByFish(t *testing.T) {
 	for shell, want := range map[string]string{"bash": bashScript, "zsh": zshScript} {
 		got, err := Script(shell)
@@ -56,6 +57,36 @@ func TestScript_BashZshUnchangedByFish(t *testing.T) {
 		}
 		if strings.Contains(got, "--describe") {
 			t.Errorf("Script(%s) must not use --describe", shell)
+		}
+	}
+}
+
+// Every shell script defines the cd-aware uc wrapper, and the completion
+// callback bypasses it with `command uc` so Tab never goes through it.
+func TestScript_DefinesCDWrapper(t *testing.T) {
+	for shell, register := range map[string]string{"bash": "complete -F _uc_complete uc", "zsh": "compdef _uc_complete uc", "fish": "complete -c uc"} {
+		got, err := Script(shell)
+		if err != nil {
+			t.Fatalf("Script(%s): %v", shell, err)
+		}
+		def := "uc() {"
+		if shell == "fish" {
+			def = "function uc"
+		}
+		wi, ri := strings.Index(got, def), strings.Index(got, register)
+		if wi < 0 {
+			t.Errorf("%s script does not define the uc wrapper:\n%s", shell, got)
+		}
+		if ri < 0 || wi > ri {
+			t.Errorf("%s script must define the wrapper before %q (so it exists even if registration fails)", shell, register)
+		}
+		for _, want := range []string{"UC_CD_FILE", "command uc __complete", "mktemp", "rm -f"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s script missing %q:\n%s", shell, want, got)
+			}
+		}
+		if strings.Contains(strings.ReplaceAll(got, "command uc __complete", ""), "uc __complete") {
+			t.Errorf("%s script calls `uc __complete` without `command`", shell)
 		}
 	}
 }
