@@ -54,12 +54,19 @@ export PATH="$HOME/bin:$PATH"
 eval "$(uc completion bash)"   # or: uc completion zsh
 ```
 
-Fish autoloads completions instead, so install it once rather than adding
-anything to `config.fish`:
+For fish, add this to `~/.config/fish/config.fish`:
 
-```sh
-uc completion fish > ~/.config/fish/completions/uc.fish
+```fish
+uc completion fish | source
 ```
+
+This loads tab completion plus a small `uc` shell function, which lets `cd`
+inside an alias or function change your shell's directory (see
+[`cd` in aliases and functions](#cd-in-aliases-and-functions)). Fish users who
+only want completion can instead install the script into the autoload
+directory with `uc completion fish > ~/.config/fish/completions/uc.fish`.
+Fish loads files from that directory only on the first `<TAB>`, so `cd`
+support isn't available until then.
 
 ## Quick start
 
@@ -117,7 +124,7 @@ that it prints the same listing as `uc list`.
 | `uc remove <name>` / `uc rm` | Unregister a script, alias, or function |
 | `uc which <name>` | Print what a name resolves to, and its kind |
 | `uc edit <name>` | Scripts: open in `$EDITOR`. Aliases/functions: temp-file round-trip through `$EDITOR`. |
-| `uc completion bash\|zsh\|fish` | Print a shell completion script |
+| `uc completion bash\|zsh\|fish` | Print the shell integration: tab completion plus a `uc` wrapper function that lets `cd` in aliases/functions change your shell's directory |
 | `uc history [n]` | Show the last n invocations (default/max: `history_size`), with kind |
 | `uc history run <n>` | Re-run the nth history entry |
 | `uc history clear` | Delete the recorded history |
@@ -228,6 +235,34 @@ non-zero editor exit aborts the save, and saving an empty file changes
 nothing. An alias's command can't be empty. Aliases are stored in
 `$XDG_CONFIG_HOME/uc/commands.json`.
 
+### `cd` in aliases and functions
+
+With the shell integration loaded (see [Install](#install)), an alias or
+function that changes directory moves your shell too, the same way a real
+shell alias or function would:
+
+```sh
+$ uc alias add codes "cd ~/codes/go/src/github.com"
+$ uc codes
+$ pwd
+/Users/you/codes/go/src/github.com
+```
+
+The integration wraps `uc` in a small shell function. When an alias or
+function finishes in a different directory, the wrapper runs `cd` in your
+shell. The exit status is passed through unchanged, and `cd -` takes you
+back.
+
+- **Scripts never move your shell.** A script runs in its own process, the
+  same as running it directly. This still holds when the script calls
+  `uc <alias>` itself.
+- **Without the integration**, for example when `uc` runs from cron, a
+  Makefile, or a shell that didn't load it, aliases and functions run in a
+  subshell, so their `cd` has no effect on the caller.
+- **A `trap ... EXIT` of your own** inside an alias or function replaces the
+  one `uc` uses to record the final directory, so that entry won't move your
+  shell.
+
 ## Functions
 
 A function is a named, inline shell snippet — the natural way to chain
@@ -249,6 +284,10 @@ aborts the save. Functions always run via `bash -c`, regardless of your
 `$EDITOR`/interpreter settings. The body is a single argument, so quote it.
 They're stored alongside aliases in `$XDG_CONFIG_HOME/uc/commands.json`.
 
+A `cd` in a function body moves your shell too, the same as for aliases (see
+[`cd` in aliases and functions](#cd-in-aliases-and-functions)):
+`uc function add proj 'cd ~/src/"$1" && git status'`.
+
 ## Bare `uc`
 
 Running `uc` with no arguments prints the same listing as `uc list`: your
@@ -259,14 +298,19 @@ instead, so a fresh install points you at how to get started.
 ## Tab completion
 
 `uc completion bash|zsh|fish` emits a thin shell function that calls back
-into `uc __complete <partial>` on every `<TAB>`, so completions are ranked by
-frecency, not just alphabetical.
+into `command uc __complete <partial>` on every `<TAB>`, so completions are
+ranked by frecency, not just alphabetical. The same output also defines the
+`uc` wrapper function described in
+[`cd` in aliases and functions](#cd-in-aliases-and-functions). Completion
+calls the binary directly with `command uc`, so it doesn't go through the
+wrapper.
 
-Fish gets two extras: it autoloads the script from
-`~/.config/fish/completions/uc.fish` (no `eval` at shell startup), and its
-completion pager shows each candidate's description — a script's `@desc` tag
-or an alias/function's `--desc`. It gets these by calling
-`uc __complete --describe`, which emits `name<TAB>description` lines.
+Fish's completion pager also shows each candidate's description: a script's
+`@desc` tag or an alias/function's `--desc`. Fish gets these by calling
+`uc __complete --describe`, which emits `name<TAB>description` lines. Load it
+with `uc completion fish | source` in `config.fish`. You can install it into
+`~/.config/fish/completions/uc.fish` instead, but fish only loads that file on
+the first `<TAB>`, so you get completion without `cd` support until then.
 
 ## History & frecency
 

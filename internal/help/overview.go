@@ -37,7 +37,7 @@ var groups = []group{
 		{"sync", "Sync scripts, aliases, and functions through a git remote"},
 		{"export", "Write scripts, aliases, and functions to an archive"},
 		{"import", "Add scripts, aliases, and functions from an archive"},
-		{"completion", "Print a shell completion script (bash, zsh, fish)"},
+		{"completion", "Print shell setup: completion, cd support (bash, zsh, fish)"},
 		{"version", "Print the uc version"},
 	}},
 }

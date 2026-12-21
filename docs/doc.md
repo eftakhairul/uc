@@ -42,18 +42,26 @@ and place `uc` on your `$PATH`.
 
 ### Shell setup
 
-Add completion to your shell:
+Add the shell integration to your shell's startup file:
 
 ```sh
-# Bash
+# Bash (~/.bashrc)
 	eval "$(uc completion bash)"
 
-# Zsh
+# Zsh (~/.zshrc)
 	eval "$(uc completion zsh)"
 
-# Fish (install once — fish autoloads it, no eval needed)
-	uc completion fish > ~/.config/fish/completions/uc.fish
+# Fish (~/.config/fish/config.fish)
+	uc completion fish | source
 ```
+
+This sets up tab completion and a small `uc` shell function that lets `cd`
+inside an alias or function change your shell's directory (see
+[`cd` in Aliases and Functions](#cd-in-aliases-and-functions)).
+
+Fish users who only want completion can write the script to
+`~/.config/fish/completions/uc.fish` instead. Fish loads that file only on the
+first `<TAB>`, so `cd` support isn't available until then.
 
 ## Scripts
 
@@ -253,6 +261,18 @@ uc alias add gs git status --desc "short git status"
 For a command that itself starts with `-`, put `--` in front of it:
 `uc alias add x -- --weird-binary -v`.
 
+### Alias that changes directory
+
+```sh
+uc alias add codes "cd ~/codes/go/src/github.com"
+uc codes
+pwd
+# /Users/you/codes/go/src/github.com
+```
+
+This needs the shell integration from [Shell setup](#shell-setup). See
+[`cd` in Aliases and Functions](#cd-in-aliases-and-functions).
+
 ## Functions
 
 Functions are inline shell snippets that chain commands together.
@@ -281,6 +301,33 @@ uc greet Alice
 # Hello, Alice
 ```
 
+### `cd` in Aliases and Functions
+
+With the shell integration loaded (see [Shell setup](#shell-setup)), an alias
+or function that ends in a different directory moves your shell there. This
+matches how a real shell alias or function behaves:
+
+```sh
+uc function add proj 'cd ~/src/"$1" && git status'
+uc proj uc
+pwd
+# /Users/you/src/uc
+```
+
+How it works: the integration defines a `uc` shell function that runs the
+real binary. When an alias or function exits, it records its final
+directory, and the wrapper runs `cd` in your shell if that directory changed.
+The exit status is passed through unchanged, and `cd -` takes you back.
+
+- **Scripts never move your shell.** They run in their own process, like any
+  script you run directly. This still holds when a script calls
+  `uc <alias>` itself.
+- **Without the integration**, for example under cron, in a Makefile, or in a
+  shell that didn't load it, aliases and functions run in a subshell and
+  their `cd` doesn't affect the caller.
+- **Your own `trap ... EXIT`** in an alias or function replaces the trap `uc`
+  uses to record the final directory, so that entry won't move your shell.
+
 ## Running uc With No Arguments
 
 ```sh
@@ -293,9 +340,12 @@ yet, it prints the `uc help` overview instead.
 
 ## Tab Completion
 
-`uc completion bash|zsh|fish` emits a completion script. After loading it, tab
-completion lists your registered names, ranked by frecency rather than
-alphabetically.
+`uc completion bash|zsh|fish` emits the shell integration: a completion
+script plus the `uc` wrapper function described in
+[`cd` in Aliases and Functions](#cd-in-aliases-and-functions). After loading
+it, tab completion lists your registered names, ranked by frecency rather than
+alphabetically. Completion calls the binary directly with `command uc`, so it
+doesn't go through the wrapper.
 
 ```sh
 uc kil<TAB>
@@ -304,13 +354,24 @@ uc kil<TAB>
 
 ### Fish
 
-Bash and zsh load their script by `eval`ing it from your shell rc file on every
-startup. Fish instead autoloads completions on demand from a file named after
-the command, so you install it once and pay nothing at startup:
+Load the fish script from `~/.config/fish/config.fish`, so the `uc` wrapper
+function exists from the start:
+
+```fish
+uc completion fish | source
+```
+
+Fish can also autoload completions on demand from a file named after the
+command:
 
 ```sh
 uc completion fish > ~/.config/fish/completions/uc.fish
 ```
+
+This gives you completion, but fish reads that file only on the first `<TAB>`
+for `uc`. Until then, `uc <alias>` doesn't go through the wrapper, so `cd`
+inside aliases and functions doesn't move your shell. Use `| source` if you
+want `cd` support.
 
 The fish script also shows descriptions in the completion pager, which bash and
 zsh do not:

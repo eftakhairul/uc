@@ -74,9 +74,12 @@ func DescribedCandidates(reg *registry.Registry, entries []history.Entry, weight
 	return out, nil
 }
 
-// Script returns the thin bash/zsh/fish completion script for the given
-// shell. All call back into `uc __complete` (architecture §9.1) and forward
-// the result to the shell's native completion machinery.
+// Script returns the shell integration for the given shell: a uc()
+// wrapper (see posixWrapper / fishScript) plus thin completion glue. The
+// completion callbacks call back into `command uc __complete`
+// (architecture §9.1) — `command` bypasses the wrapper, so Tab never
+// creates a temp file — and forward the result to the shell's native
+// completion machinery.
 func Script(shell string) (string, error) {
 	switch shell {
 	case "bash":
@@ -90,42 +93,101 @@ func Script(shell string) (string, error) {
 	}
 }
 
-const bashScript = `# uc bash completion
-_uc_complete() {
+// posixWrapper is the uc() shell function shared by bash and zsh (it must
+// run on macOS's bash 3.2). It hands uc a fresh temp file via UC_CD_FILE;
+// an alias or function writes its final $PWD there on exit (see
+// executor.CDFileEnv), and the wrapper cd's this shell to it — so `cd` in
+// an alias/function moves the caller, as a real shell alias/function
+// would. Scripts never write it. uc's exit status is preserved. It is
+// defined before the completion registration so it exists even when that
+// fails (e.g. zsh without compinit). PWD is always absolute, so `--` is
+// belt-and-braces.
+const posixWrapper = `uc() {
+    local __uc_cd_file __uc_rc __uc_dir
+    __uc_cd_file=$(mktemp "${TMPDIR:-/tmp}/uc-cd.XXXXXX") || { command uc "$@"; return; }
+    UC_CD_FILE=$__uc_cd_file command uc "$@"
+    __uc_rc=$?
+    if [ -s "$__uc_cd_file" ]; then
+        __uc_dir=$(cat "$__uc_cd_file")
+        if [ "$__uc_dir" != "$PWD" ]; then
+            builtin cd -- "$__uc_dir"
+        fi
+    fi
+    rm -f "$__uc_cd_file"
+    return $__uc_rc
+}
+`
+
+const bashScript = `# uc bash integration: completion, plus a uc() wrapper so 'cd' in an
+# alias or function changes this shell's directory.
+` + posixWrapper + `_uc_complete() {
     local cur
     cur="${COMP_WORDS[COMP_CWORD]}"
     if [ "$COMP_CWORD" -eq 1 ]; then
-        COMPREPLY=( $(uc __complete "$cur") )
+        COMPREPLY=( $(command uc __complete "$cur") )
     fi
 }
 complete -F _uc_complete uc
 `
 
-const zshScript = `# uc zsh completion
-_uc_complete() {
+const zshScript = `# uc zsh integration: completion, plus a uc() wrapper so 'cd' in an
+# alias or function changes this shell's directory.
+` + posixWrapper + `_uc_complete() {
     local -a candidates
     if [ "$CURRENT" -eq 2 ]; then
-        candidates=(${(f)"$(uc __complete "${words[2]}")"})
+        candidates=(${(f)"$(command uc __complete "${words[2]}")"})
         compadd -a candidates
     fi
 }
 compdef _uc_complete uc
 `
 
-// fishScript is installed by writing it to
-// ~/.config/fish/completions/uc.fish, where fish autoloads it lazily — no
-// eval at shell startup. -f suppresses fish's default filename completion,
-// the -n guard completes only the first argument (args after `uc <name>`
-// belong to the entry being run), and -k preserves emission order so the
-// frecency ranking survives fish's otherwise-alphabetical sort. Candidate
-// lines are "name<TAB>description"; fish renders the part after the tab as
-// the pager description.
+// fishScript is meant to be sourced at startup
+// (` + "`uc completion fish | source`" + ` in ~/.config/fish/config.fish) so the uc
+// wrapper function exists before the first run. Written to
+// ~/.config/fish/completions/uc.fish instead, fish autoloads it lazily on
+// the first Tab — completion works, but plain ` + "`uc <alias>`" + ` before
+// any Tab bypasses the wrapper and its cd.
 //
-// `commandline -o` (--tokenize) is deprecated in fish 4 in favour of
+// The wrapper mirrors posixWrapper; it uses fish's cd function (not
+// builtin cd) so prevd/cd - history stay correct, and set -lx scopes
+// UC_CD_FILE to the function (works on fish 3.0+, unlike the VAR=val
+// prefix). In the completion: -f suppresses fish's default filename
+// completion, the -n guard completes only the first argument (args after
+// ` + "`uc <name>`" + ` belong to the entry being run), and -k preserves
+// emission order so the frecency ranking survives fish's
+// otherwise-alphabetical sort. Candidate lines are "name<TAB>description";
+// fish renders the part after the tab as the pager description.
+//
+// ` + "`commandline -o`" + ` (--tokenize) is deprecated in fish 4 in favour of
 // --tokens-expanded, but kept here: --tokens-expanded only exists from fish
 // 3.7, and the deprecated flag still works in every release in the wild
 // (including Debian stable's fish 3.6).
-const fishScript = `# uc fish completion
+const fishScript = `# uc fish integration: completion, plus a uc wrapper function so 'cd' in
+# an alias or function changes this shell's directory.
+function uc
+    set -l __uc_tmp /tmp
+    if set -q TMPDIR; and test -n "$TMPDIR"
+        set __uc_tmp $TMPDIR
+    end
+    set -l __uc_cd_file (mktemp "$__uc_tmp/uc-cd.XXXXXX")
+    or begin
+        command uc $argv
+        return $status
+    end
+    set -lx UC_CD_FILE $__uc_cd_file
+    command uc $argv
+    set -l __uc_rc $status
+    set -e UC_CD_FILE
+    if test -s $__uc_cd_file
+        set -l __uc_dir (cat $__uc_cd_file)
+        if test "$__uc_dir" != "$PWD"
+            cd $__uc_dir
+        end
+    end
+    rm -f $__uc_cd_file
+    return $__uc_rc
+end
 complete -c uc -f -n "test (count (commandline -opc)) -eq 1" \
-    -k -a "(uc __complete --describe (commandline -ct))"
+    -k -a "(command uc __complete --describe (commandline -ct))"
 `

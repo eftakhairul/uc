@@ -86,11 +86,20 @@ round-trip of the command/body through $EDITOR (same as 'uc alias edit' /
 `,
 	"completion": `usage: uc completion <bash|zsh|fish>
 
-Print a shell completion script to stdout, for 'eval "$(uc completion bash)"'.
+Print the shell integration to stdout: tab completion plus a 'uc' shell
+function that lets 'cd' in an alias or function change your shell's
+directory. Load it from your shell's startup file:
 
-Fish autoloads completions instead of eval'ing them, so install it once:
+  eval "$(uc completion bash)"        # ~/.bashrc
+  eval "$(uc completion zsh)"         # ~/.zshrc
+  uc completion fish | source         # ~/.config/fish/config.fish
 
-  uc completion fish > ~/.config/fish/completions/uc.fish
+Without it, aliases and functions run in a subshell, so their 'cd' doesn't
+affect your shell. Scripts never change your shell's directory.
+
+For completion only in fish, you can instead write the script to
+~/.config/fish/completions/uc.fish. Fish loads that file on the first
+<TAB>, so 'cd' support isn't available until then.
 
 The fish script also shows each candidate's description (from a script's
 '@desc' tag or an alias/function's --desc) in the completion pager.
